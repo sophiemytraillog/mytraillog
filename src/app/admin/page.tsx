@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import type { QueryResultRow } from "pg";
 import { pool } from "@/lib/db";
 import { ADMIN_USER_ID } from "@/lib/admin";
+import { departureReasonLabel } from "@/lib/account-deletion";
 import KickUserButton from "./KickUserButton";
 import ResyncButton from "./ResyncButton";
 import SystemHealthButton from "./SystemHealthButton";
@@ -43,6 +44,21 @@ interface ApiUsageRow {
   calls_used: number;
 }
 
+interface UserCountsRow {
+  active_users: string;
+  disconnected_all_time: string;
+}
+
+// Anonymous by design: deleted_users holds no name or email (see schema.sql).
+// The owner notification email sent at departure carries those instead.
+interface DisconnectedRow {
+  deleted_at: string;
+  joined_at: string | null;
+  activity_count: number | null;
+  trail_match_count: number | null;
+  reason: string | null;
+}
+
 interface UserRow {
   id: string;
   first_name: string | null;
@@ -63,6 +79,12 @@ function formatDate(d: string | Date): string {
     month: "short",
     year: "numeric",
   });
+}
+
+function formatTenure(joined: string | null, left: string): string {
+  if (!joined) return "-";
+  const days = Math.max(0, Math.floor((new Date(left).getTime() - new Date(joined).getTime()) / 86_400_000));
+  return days === 0 ? "< 1 day" : `${days} day${days === 1 ? "" : "s"}`;
 }
 
 function StatCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
@@ -118,6 +140,17 @@ async function loadAdminData() {
      GROUP BY trail_name
      ORDER BY request_count DESC, last_requested DESC
      LIMIT 10`
+  );
+  const userCountsResult = await query<UserCountsRow>(
+    `SELECT
+       (SELECT COUNT(*) FROM users)         AS active_users,
+       (SELECT COUNT(*) FROM deleted_users) AS disconnected_all_time`
+  );
+  const disconnectedResult = await query<DisconnectedRow>(
+    `SELECT deleted_at, joined_at, activity_count, trail_match_count, reason
+     FROM deleted_users
+     WHERE deleted_at >= NOW() - INTERVAL '30 days'
+     ORDER BY deleted_at DESC`
   );
   const apiUsageResult = await query<ApiUsageRow>(
     `SELECT calls_used FROM backfill_api_usage WHERE usage_date = CURRENT_DATE`
@@ -177,7 +210,9 @@ async function loadAdminData() {
   const requestedTrails = requestedTrailsResult.rows;
   const callsUsedToday = apiUsageResult.rows[0]?.calls_used ?? 0;
   const users = usersResult.rows;
-  return { totals, newUsers, popularTrails, requestedTrails, callsUsedToday, users };
+  const userCounts = userCountsResult.rows[0];
+  const recentlyDisconnected = disconnectedResult.rows;
+  return { totals, newUsers, popularTrails, requestedTrails, callsUsedToday, users, userCounts, recentlyDisconnected };
   } finally {
     client.release();
   }
@@ -187,12 +222,16 @@ export default async function AdminPage() {
   const userId = cookies().get("strava_user_id")?.value;
   if (userId !== ADMIN_USER_ID) notFound();
 
-  const { totals, newUsers, popularTrails, requestedTrails, callsUsedToday, users } = await loadAdminData();
+  const { totals, newUsers, popularTrails, requestedTrails, callsUsedToday, users, userCounts, recentlyDisconnected } =
+    await loadAdminData();
 
   return (
     <div className="min-h-screen bg-[#FAF8F5] px-6 py-10">
       <div className="max-w-5xl mx-auto">
         <h1 className="text-2xl font-bold text-[#2C2520] tracking-tight mb-1">Admin</h1>
+        <p className="text-[#2C2520] text-sm font-medium tabular-nums mb-1">
+          {userCounts.active_users} active users / {userCounts.disconnected_all_time} disconnected all time
+        </p>
         <p className="text-[#8A7F72] text-sm mb-4">Internal stats - visible only to your account.</p>
 
         {/* ── System Health ─────────────────────────────────────────── */}
@@ -265,6 +304,50 @@ export default async function AdminPage() {
               ))}
             </div>
           </div>
+        </div>
+
+        {/* ── Recently disconnected ─────────────────────────────── */}
+        <div className="bg-white border border-[#E5DED4] rounded-2xl overflow-hidden mb-10">
+          <div className="px-4 py-3 border-b border-[#E5DED4]">
+            <p className="text-[#8A7F72] text-xs font-semibold tracking-widest uppercase">
+              Recently disconnected - last 30 days ({recentlyDisconnected.length})
+            </p>
+            <p className="text-[#8A7F72]/70 text-xs mt-1">
+              Anonymous by design - names and emails arrive in the notification email when someone leaves.
+            </p>
+          </div>
+          {recentlyDisconnected.length === 0 ? (
+            <p className="text-[#8A7F72] text-sm px-4 py-4">No one has disconnected in the last 30 days.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-[#8A7F72] text-xs border-b border-[#E5DED4]">
+                    <th className="px-4 py-2 font-medium">Left</th>
+                    <th className="px-4 py-2 font-medium">Joined</th>
+                    <th className="px-4 py-2 font-medium">User for</th>
+                    <th className="px-4 py-2 font-medium text-right">Activities</th>
+                    <th className="px-4 py-2 font-medium text-right">Trails matched</th>
+                    <th className="px-4 py-2 font-medium">How they left</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E5DED4]">
+                  {recentlyDisconnected.map((d, i) => (
+                    <tr key={`${d.deleted_at}-${i}`}>
+                      <td className="px-4 py-2.5 text-[#2C2520]">{formatDate(d.deleted_at)}</td>
+                      <td className="px-4 py-2.5 text-[#8A7F72]">{d.joined_at ? formatDate(d.joined_at) : "-"}</td>
+                      <td className="px-4 py-2.5 text-[#8A7F72]">{formatTenure(d.joined_at, d.deleted_at)}</td>
+                      <td className="px-4 py-2.5 text-[#2C2520] text-right tabular-nums">{d.activity_count ?? "-"}</td>
+                      <td className="px-4 py-2.5 text-[#2C2520] text-right tabular-nums">{d.trail_match_count ?? "-"}</td>
+                      <td className="px-4 py-2.5 text-[#8A7F72]">
+                        {d.reason ? departureReasonLabel(d.reason) : "Not recorded (before tracking)"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         {/* ── All users ─────────────────────────────────────────── */}

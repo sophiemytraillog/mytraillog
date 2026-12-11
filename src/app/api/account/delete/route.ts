@@ -18,7 +18,7 @@ export async function POST() {
   // revokeStravaAndDeleteUser (src/lib/account-deletion.ts) is shared with
   // the trial-expiry auto-cleanup cron — same Strava-deauth-then-delete
   // logic either way.
-  const { deleted } = await revokeStravaAndDeleteUser(userId);
+  const { deleted } = await revokeStravaAndDeleteUser(userId, "self_service");
   if (!deleted) {
     // A failure here genuinely means the user's data was NOT deleted —
     // don't clear cookies or report success.

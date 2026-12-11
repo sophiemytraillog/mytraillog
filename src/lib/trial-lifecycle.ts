@@ -161,7 +161,7 @@ async function cleanupExpiredGracePeriods(): Promise<Array<{ id: string; name: s
       ])
       .catch((err) => console.error(`[trial-lifecycle] Failed to log trial_expired_cleanup for ${user.id}:`, err));
 
-    const { deleted } = await revokeStravaAndDeleteUser(user.id);
+    const { deleted } = await revokeStravaAndDeleteUser(user.id, "trial_expired");
     if (deleted) cleanedUp.push({ id: user.id, name });
   }
   return cleanedUp;

@@ -18,6 +18,7 @@ import {
 import { triggerDescriptionChain, triggerDrainIfNotRunToday } from "@/lib/description-chain";
 import { triggerMatchChain } from "@/lib/match-chain";
 import { logSyncEvent } from "@/lib/sync-log";
+import { deleteUserAndRecordDeparture, notifyDeparture } from "@/lib/account-deletion";
 import { hasBasicAccess } from "@/lib/subscription";
 import { autoDescriptionCutoff } from "@/lib/description-cutoff";
 import { isReadyForDescriptions } from "@/lib/description-readiness";
@@ -117,17 +118,27 @@ export async function POST(req: Request) {
 
 // ── Deauthorisation ────────────────────────────────────────────────────────────
 // Strava requires apps to delete all user data when access is revoked.
-// The users table cascades to activities, user_trail_progress, and
-// user_trail_manual_segments via ON DELETE CASCADE.
+// deleteUserAndRecordDeparture deletes the user row (cascading to all their
+// data) and records the athlete in deleted_users. Before 2026-12-03 this was
+// a bare DELETE that never wrote deleted_users, so Strava-side revocations
+// were invisible to /admin and could reconnect for a second free trial.
+// The delete stays synchronous (must not be missed); the owner email goes
+// out after the 200 via waitUntil, keeping inside Strava's 2s window.
+// An in-app delete also triggers this event (it calls Strava's deauthorize),
+// but by then the row is already gone, so this returns null: no double count
+// and no second email.
 async function handleDeauth(stravaAthleteId: number) {
   console.log(`[webhook/strava] Deauth for Strava athlete ${stravaAthleteId}`);
-  const { rowCount } = await pool.query(
-    "DELETE FROM users WHERE strava_id = $1",
-    [stravaAthleteId]
-  );
-  console.log(
-    `[webhook/strava] Deleted ${rowCount ?? 0} user record(s) for athlete ${stravaAthleteId}`
-  );
+  try {
+    const departure = await deleteUserAndRecordDeparture({ stravaId: stravaAthleteId }, "strava_deauth");
+    console.log(
+      `[webhook/strava] ${departure ? "Deleted" : "No"} user record for athlete ${stravaAthleteId}`
+    );
+    if (departure) waitUntil(notifyDeparture(departure));
+  } catch (err) {
+    console.error(`[webhook/strava] Deauth delete failed for athlete ${stravaAthleteId}:`, err);
+    throw err;
+  }
 }
 
 // ── Deleted activity ───────────────────────────────────────────────────────────

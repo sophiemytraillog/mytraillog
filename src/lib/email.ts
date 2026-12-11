@@ -1,6 +1,6 @@
 const RESEND_API_URL = "https://api.resend.com/emails";
 const NOTIFY_TO = "mytrailloguk@gmail.com";
-const FROM = "My Trail Log <onboarding@resend.dev>";
+const FROM = "My Trail Log <hello@mytraillog.com>";
 
 /**
  * Shared low-level sender — fire-and-forget, missing API key or a failed
@@ -8,11 +8,11 @@ const FROM = "My Trail Log <onboarding@resend.dev>";
  * for whatever triggered it (a trail request submission, a trial-lifecycle
  * cron pass, etc).
  *
- * Note: FROM is Resend's shared sandbox domain (onboarding@resend.dev), not
- * a verified custom domain. Resend restricts sandbox-domain sends to the
- * account owner's own verified address in some account states — worth
- * confirming in the Resend dashboard that sends to arbitrary user addresses
- * (see sendUserEmail below) actually land, not just sends to NOTIFY_TO.
+ * FROM must be on a domain verified in Resend (mytraillog.com, 2026-12-11).
+ * Until then FROM was Resend's sandbox sender, onboarding@resend.dev, which
+ * Resend only lets send to the account owner's own address: every
+ * sendUserEmail call (trial reminders, expiry notices, final warnings) was
+ * rejected with a 403, while sync_log still recorded them as sent.
  */
 async function sendEmail(to: string, subject: string, bodyLines: string[]): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY;

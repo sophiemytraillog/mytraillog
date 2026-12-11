@@ -472,6 +472,19 @@ CREATE TABLE IF NOT EXISTS deleted_users (
   deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Departure stats (2026-12-03), for /admin's "Recently disconnected" panel.
+-- Deliberately anonymous: no name, no contact_email. The privacy policy
+-- promises immediate deletion on disconnect, so identifying details go out
+-- once in the owner notification email at the moment of departure (see
+-- account-deletion.ts's notifyDeparture) and are never stored here. NULL on
+-- rows recorded before this migration. reason is one of 'self_service'
+-- (in-app Disconnect & Delete), 'trial_expired' (trial-lifecycle cleanup) or
+-- 'strava_deauth' (revoked on Strava's side, via the athlete webhook).
+ALTER TABLE deleted_users ADD COLUMN IF NOT EXISTS joined_at         TIMESTAMPTZ;
+ALTER TABLE deleted_users ADD COLUMN IF NOT EXISTS activity_count    INTEGER;
+ALTER TABLE deleted_users ADD COLUMN IF NOT EXISTS trail_match_count INTEGER;
+ALTER TABLE deleted_users ADD COLUMN IF NOT EXISTS reason            TEXT;
+
 -- ── Detail-polyline backfill (2026-09-30) ───────────────────
 -- Strava's summary_polyline (all `/athlete/activities` list-endpoint syncs
 -- get — see sync-engine.ts's savePage) is a fixed low point-budget encoding
