@@ -5,7 +5,7 @@ import { query } from "@/lib/db";
 import { getMatchProgress, getNationalTrailMatchProgress } from "@/lib/match-trails";
 import { triggerMatchChain } from "@/lib/match-chain";
 import { triggerDrainIfNotRunToday } from "@/lib/description-chain";
-import { hasBasicAccess, type SubscriptionStatus } from "@/lib/subscription";
+import { hasBasicAccess, TRIALS_ENABLED, type SubscriptionStatus } from "@/lib/subscription";
 import DashboardClient, { type TrailRow } from "./DashboardClient";
 
 interface Athlete {
@@ -139,7 +139,7 @@ export default async function Dashboard({
   // Not on the post-checkout landing, though: if the webhook hasn't landed
   // yet the row still reads 'expired', and bouncing a customer who just paid
   // back to the paywall would look like the payment failed.
-  if (userId && subscriptionStatus === "expired" && !justSubscribed) {
+  if (TRIALS_ENABLED && userId && subscriptionStatus === "expired" && !justSubscribed) {
     redirect("/subscribe");
   }
 

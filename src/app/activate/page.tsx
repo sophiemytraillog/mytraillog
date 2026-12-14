@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { query } from "@/lib/db";
 import ActivateForm from "./ActivateForm";
+import { TRIALS_ENABLED } from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,7 @@ export default async function ActivatePage() {
   // see strava/callback/route.ts's deleted_users check, 2026-09-30) has no
   // trial to activate at all — straight to /subscribe instead, not this
   // trial-activation form.
-  if (user.subscription_status === "expired") redirect("/subscribe");
+  if (TRIALS_ENABLED && user.subscription_status === "expired") redirect("/subscribe");
   if (user.contact_email || user.subscription_status === "active") redirect("/dashboard");
 
   return <ActivateForm />;

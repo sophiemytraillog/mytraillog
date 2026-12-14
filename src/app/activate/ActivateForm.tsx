@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { TRIALS_ENABLED } from "@/lib/subscription";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -44,11 +45,12 @@ export default function ActivateForm() {
     <div className="min-h-screen flex items-center justify-center px-6">
       <div className="max-w-sm w-full text-center">
         <h1 className="text-2xl font-bold text-[#2C2520] mb-2 leading-snug">
-          Enter your email to activate your free trial
+          {TRIALS_ENABLED ? "Enter your email to activate your free trial" : "Enter your email to get started"}
         </h1>
         <p className="text-[#8A7F72] text-sm mb-6 leading-relaxed">
-          Strava doesn&apos;t share your email with us - we need one to activate your trial and send
-          account notifications.
+          {TRIALS_ENABLED
+            ? "Strava doesn't share your email with us - we need one to activate your trial and send account notifications."
+            : "Strava doesn't share your email with us - we need one to send account notifications."}
         </p>
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
           <label htmlFor="contact-email" className="sr-only">
@@ -69,7 +71,7 @@ export default function ActivateForm() {
             disabled={submitting}
             className="px-6 py-3 rounded-xl bg-[#C4652A] text-white font-semibold hover:bg-[#C4652A]/90 transition-colors disabled:opacity-50"
           >
-            {submitting ? "Activating…" : "Activate my trial"}
+            {submitting ? "Saving…" : TRIALS_ENABLED ? "Activate my trial" : "Get started"}
           </button>
         </form>
         {error && <p className="text-[#C4652A] text-xs mt-3">{error}</p>}

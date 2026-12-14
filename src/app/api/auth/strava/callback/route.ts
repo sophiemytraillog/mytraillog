@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { query } from "@/lib/db";
+import { TRIALS_ENABLED } from "@/lib/subscription";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -100,9 +101,14 @@ export async function GET(request: NextRequest) {
   // — needed because "no trial at all" (a bare 'expired', NULL, NULL) isn't
   // expressible as a placeholder value the same way as the normal
   // 'trial'/NOW()/+1-month case.
-  const trialFieldsSql = isReturningDeletedUser
-    ? "'expired', NULL, NULL"
-    : "'trial', NOW(), NOW() + INTERVAL '1 month'";
+  // With trials switched off (subscription.ts's TRIALS_ENABLED) everyone,
+  // returning athletes included, starts 'trial' with no end date: a NULL
+  // trial_ends_at never expires (trial-lifecycle.ts only acts on non-NULL).
+  const trialFieldsSql = !TRIALS_ENABLED
+    ? "'trial', NOW(), NULL"
+    : isReturningDeletedUser
+      ? "'expired', NULL, NULL"
+      : "'trial', NOW(), NOW() + INTERVAL '1 month'";
 
   const upsertUserSql = `INSERT INTO users (
       strava_id, username, first_name, last_name, profile_image_url,

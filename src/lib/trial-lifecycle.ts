@@ -2,6 +2,7 @@ import { pool } from "./db";
 import { logSyncEvent } from "./sync-log";
 import { sendUserEmail } from "./email";
 import { revokeStravaAndDeleteUser } from "./account-deletion";
+import { TRIALS_ENABLED } from "./subscription";
 
 // ── Trial lifecycle (2026-09-16) ────────────────────────────────────────────
 // trial (1 month from signup) -> grace_period (14 days after trial ends) ->
@@ -169,6 +170,24 @@ async function cleanupExpiredGracePeriods(): Promise<Array<{ id: string; name: s
 
 export async function runTrialLifecycleCheck(): Promise<TrialLifecycleResult> {
   const statusCounts = await getStatusCounts();
+
+  // Trials switched off (see subscription.ts's TRIALS_ENABLED): no reminder
+  // or expiry emails, no grace_period transitions, no cleanups. Only the
+  // status-counts line, so health-check doesn't treat this as activity
+  // worth emailing about.
+  if (!TRIALS_ENABLED) {
+    return {
+      statusCounts,
+      remindersSent: 0,
+      graceStarted: 0,
+      finalWarningsSent: 0,
+      cleanedUp: [],
+      summaryLines: [
+        `Trials disabled (free access for all): ${statusCounts.trial ?? 0} trial, ${statusCounts.active ?? 0} active.`,
+      ],
+    };
+  }
+
   const remindersSent = await sendTrialEndingReminders();
   const graceStarted = await startGracePeriods();
   const finalWarningsSent = await sendGracePeriodFinalWarnings();
