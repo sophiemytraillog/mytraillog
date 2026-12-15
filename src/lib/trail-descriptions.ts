@@ -1,7 +1,8 @@
 import type { Pool } from "pg";
 import { pool } from "@/lib/db";
 import { getValidAccessToken } from "@/lib/strava";
-import { formatDist, unitLabel, type DistanceUnit } from "@/lib/distance";
+import { type DistanceUnit } from "@/lib/distance";
+import { NEW_GROUND_THRESHOLD_M, buildTrailBlock, stripTrailBlocks } from "@/lib/description-format";
 import { logSyncEvent } from "@/lib/sync-log";
 import { computeNewGroundExcludingActivity } from "@/lib/match-trails";
 import { autoDescriptionCutoffSql } from "@/lib/description-cutoff";
@@ -158,7 +159,9 @@ const CANDIDATE_BBOX_MARGIN_DEGREES = 0.003;
 // that rounds to a non-zero "0.1" at one decimal place, is ~80m — the
 // tighter constraint of the two units) and is still a trivial cutoff
 // against real trail lengths of tens to hundreds of km.
-export const NEW_GROUND_THRESHOLD_M = 100;
+// Defined in description-format.ts (which has to apply it when formatting
+// each line), re-exported here for existing callers.
+export { NEW_GROUND_THRESHOLD_M };
 
 export type DescriptionMode = "full" | "new_only" | "new_with_totals";
 
@@ -362,38 +365,6 @@ async function resolveDistanceUnit(userId: string): Promise<DistanceUnit> {
   return row?.distance_unit === "mi" ? "mi" : "km";
 }
 
-// No leading/trailing blank lines here — separation from any existing
-// description text is the caller's job (writeTrailDescription), since only
-// it knows whether there's anything to separate from.
-//
-// Callers are expected to have already filtered `matches` down to whatever
-// this mode should actually report (see writeTrailDescription) — "full"
-// still shows every matched trail (with or without new ground), while
-// "new_only"/"new_with_totals" are only ever called with trails that did
-// have new ground, so their branches don't need a no-new-ground fallback.
-function buildTrailBlock(matches: TrailMatch[], unit: DistanceUnit, mode: DescriptionMode): string {
-  const label = unitLabel(unit);
-  const lines = matches.map((m) => {
-    const newDist = formatDist(m.new_trail_distance_m, unit);
-    const completedDist = formatDist(m.completed_distance, unit);
-    const totalDist = formatDist(m.total_distance, unit);
-    const pct = Math.round(m.completion_percentage);
-    const totals = `${pct}% total · ${completedDist}/${totalDist}${label}`;
-
-    if (mode === "new_only") {
-      return `🥾 ${m.name}: +${newDist}${label} new trail`;
-    }
-    if (mode === "new_with_totals") {
-      return `🥾 ${m.name}: +${newDist}${label} new trail (${totals})`;
-    }
-    // mode === "full"
-    return m.new_trail_distance_m > NEW_GROUND_THRESHOLD_M
-      ? `🥾 ${m.name}: +${newDist}${label} new trail (${totals})`
-      : `🥾 ${m.name}: ${totals}`;
-  });
-  return `${lines.join("\n")}\n${getAppUrl()}`;
-}
-
 /**
  * Appends, refreshes, or strips the My Trail Log block on a Strava activity.
  *
@@ -401,6 +372,9 @@ function buildTrailBlock(matches: TrailMatch[], unit: DistanceUnit, mode: Descri
  * @param activityDbId    Our DB activity UUID
  * @param stravaActivityId Strava's numeric activity ID
  * @param matches         Pre-fetched trail matches (call getActivityTrailMatches first)
+ * Line format is the same in every mode (see description-format.ts's
+ * formatTrailLine); the mode only decides which trails get a line.
+ *
  * @param mode            'full' writes every matched trail. 'new_only'/'new_with_totals'
  *                        only include trails with new_trail_distance_m > NEW_GROUND_THRESHOLD_M
  *                        — if none qualify, any existing block is REMOVED entirely rather than
@@ -460,39 +434,18 @@ export async function writeTrailDescription(
   const activity = await getRes.json();
   const currentDesc: string = activity.description ?? "";
 
-  // Strip every existing My Trail Log block, wherever it sits in the
-  // description — not just one anchored to the end. Some users run other
-  // apps (e.g. summitbag, Wandrer) that also append to the same
-  // description; once a third-party app's text ends up after one of our
-  // blocks, an end-anchored strip can never find that block again on later
-  // runs, leaving it permanently orphaned mid-description while a fresh
-  // block keeps getting appended after the other app's text. Matching
-  // globally finds every occurrence regardless of position. Handles the
-  // legacy "🥾 My Trail Log" header format, the legacy per-trail-line
-  // format ("Name: D.Dkm (P% total · C/Tkm)"), all three current
-  // description_mode formats ("Name: P% total · C/Tkm", "Name: +D.Dkm new
-  // trail", "Name: +D.Dkm new trail (P% total · C/Tkm)", either km or mi),
-  // and tolerates the odd "mytraillog . com" spacing/trailing characters
-  // seen in older writes. A description written under one mode is found and
-  // replaced the same way even after the user switches modes. Any
-  // blank-line gaps left behind by removed blocks get collapsed before
-  // re-appending one fresh block.
-  const baseDesc = currentDesc
-    .replace(/🥾 My Trail Log[\s\S]*?(?=\r?\n\r?\n|$)/g, "")
-    .replace(
-      /(?:[^\n]+:\s*(?:\+?\d+(?:\.\d+)?\s*(?:km|mi)(?:\s*new trail)?(?:\s*\([^\n]*\))?|\d+%\s*total\s*·\s*\d+(?:\.\d+)?\/\d+(?:\.\d+)?\s*(?:km|mi))\n)+mytraillog\s*\.?\s*com[^\n]*\n?/gi,
-      ""
-    )
-    .replace(/[ \t]*(?:\r?\n){2,}/g, "\n\n")
-    .trim();
+  // Strip every existing My Trail Log block (current or any earlier
+  // format, wherever it sits — see stripTrailBlocks) before re-appending
+  // one fresh block.
+  const baseDesc = stripTrailBlocks(currentDesc);
 
   // No relevant matches under this mode -> nothing to append; the block
   // (if any existed) simply isn't rebuilt, so baseDesc IS the result.
   const newDesc =
     relevantMatches.length > 0
       ? baseDesc
-        ? `${baseDesc}\n\n${buildTrailBlock(relevantMatches, unit, mode)}`
-        : buildTrailBlock(relevantMatches, unit, mode)
+        ? `${baseDesc}\n\n${buildTrailBlock(relevantMatches, unit, getAppUrl())}`
+        : buildTrailBlock(relevantMatches, unit, getAppUrl())
       : baseDesc;
 
   if (newDesc === currentDesc.trimEnd()) {

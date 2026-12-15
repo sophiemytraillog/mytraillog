@@ -683,7 +683,7 @@ export default function DashboardClient({
                       descMode === "full"
                         ? "Writes trail progress on every matched activity, even with no new ground."
                         : descMode === "new_only"
-                        ? "Only writes when an activity covers new trail ground - just the new distance."
+                        ? "Only writes when an activity covers new trail ground."
                         : "Only writes when an activity covers new trail ground, with totals included."
                     }
                     className="mt-1.5 w-full text-xs px-2.5 py-1.5 rounded-lg border border-[#E5DED4] bg-white text-[#2C2520] focus:outline-none focus:ring-2 focus:ring-[#C4652A]/40 disabled:opacity-50"
