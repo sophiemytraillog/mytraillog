@@ -163,7 +163,11 @@ const CANDIDATE_BBOX_MARGIN_DEGREES = 0.003;
 // each line), re-exported here for existing callers.
 export { NEW_GROUND_THRESHOLD_M };
 
-export type DescriptionMode = "full" | "new_only" | "new_with_totals";
+// 'full' ("Full detail"): a line for every trail the activity touched.
+// 'new_only' ("New trails only"): only trails where it covered new ground.
+// A third mode, 'new_with_totals', was merged into 'new_only' on 2026-12-15
+// once both produced the same line format.
+export type DescriptionMode = "full" | "new_only";
 
 interface TrailMatchRow {
   trail_id: string;
@@ -375,7 +379,7 @@ async function resolveDistanceUnit(userId: string): Promise<DistanceUnit> {
  * Line format is the same in every mode (see description-format.ts's
  * formatTrailLine); the mode only decides which trails get a line.
  *
- * @param mode            'full' writes every matched trail. 'new_only'/'new_with_totals'
+ * @param mode            'full' writes every matched trail. 'new_only'
  *                        only include trails with new_trail_distance_m > NEW_GROUND_THRESHOLD_M
  *                        — if none qualify, any existing block is REMOVED entirely rather than
  *                        left in place (a stale block from an earlier write, e.g. before this
@@ -726,7 +730,7 @@ export async function processDescriptionBatch(
       }
 
       // writeTrailDescription itself now decides whether a confirmed match
-      // with no relevant new ground (under new_only/new_with_totals) means
+      // with no relevant new ground (under new_only) means
       // stripping a stale block down to nothing, leaving it untouched, or
       // writing a fresh one — and checkpoints strava_description_updated
       // on any normal completion either way, so there's nothing left for

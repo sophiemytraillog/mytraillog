@@ -52,7 +52,7 @@ interface UserStats {
   activity_count: string;
 }
 
-type DescriptionMode = "full" | "new_only" | "new_with_totals";
+type DescriptionMode = "full" | "new_only";
 
 interface Props {
   athlete: Athlete;
@@ -682,15 +682,12 @@ export default function DashboardClient({
                     title={
                       descMode === "full"
                         ? "Writes trail progress on every matched activity, even with no new ground."
-                        : descMode === "new_only"
-                        ? "Only writes when an activity covers new trail ground."
-                        : "Only writes when an activity covers new trail ground, with totals included."
+                        : "Only writes trails where an activity covered new ground."
                     }
                     className="mt-1.5 w-full text-xs px-2.5 py-1.5 rounded-lg border border-[#E5DED4] bg-white text-[#2C2520] focus:outline-none focus:ring-2 focus:ring-[#C4652A]/40 disabled:opacity-50"
                   >
                     <option value="full">Full detail</option>
-                    <option value="new_only">New trail only</option>
-                    <option value="new_with_totals">New trail + totals</option>
+                    <option value="new_only">New trails only</option>
                   </select>
                 )}
                 <UpdateDescriptionsButton hasPremiumAccess={premiumAccess} />

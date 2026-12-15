@@ -57,7 +57,7 @@ export default async function Dashboard({
 
   let stats: UserStats | null = null;
   let stravaDescriptionUpdates = false;
-  let descriptionMode: "full" | "new_only" | "new_with_totals" = "full";
+  let descriptionMode: "full" | "new_only" = "full";
   let stravaScope: string | null = null;
   let includeCycling = false;
   let staleSync = false;
@@ -70,7 +70,7 @@ export default async function Dashboard({
       const result = await query<
         UserStats & {
           strava_description_updates: boolean;
-          description_mode: "full" | "new_only" | "new_with_totals";
+          description_mode: "full" | "new_only";
           strava_scope: string | null;
           include_cycling: boolean;
           stale_sync: boolean;

@@ -24,12 +24,15 @@ export async function PATCH(request: NextRequest) {
   }
 
   if (description_mode !== undefined) {
-    if (!["full", "new_only", "new_with_totals"].includes(description_mode)) {
+    // 'new_with_totals' was merged into 'new_only' (2026-12-15); a dashboard
+    // tab left open from before the merge can still send it.
+    const mode = description_mode === "new_with_totals" ? "new_only" : description_mode;
+    if (!["full", "new_only"].includes(mode)) {
       return NextResponse.json({ error: "Invalid value" }, { status: 400 });
     }
     await query(
       "UPDATE users SET description_mode = $1 WHERE id = $2",
-      [description_mode, userId]
+      [mode, userId]
     );
   }
 

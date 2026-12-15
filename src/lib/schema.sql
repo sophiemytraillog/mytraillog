@@ -162,8 +162,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS include_cycling            BOOLEAN NO
 -- Controls how much detail writeTrailDescription puts in the Strava
 -- activity description when strava_description_updates is on — see
 -- src/lib/trail-descriptions.ts. 'full' (default) writes every matched
--- trail every time; 'new_only'/'new_with_totals' only write when an
--- activity covers genuinely new ground.
+-- trail every time; 'new_only' only writes trails where an activity covered
+-- genuinely new ground.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS description_mode TEXT NOT NULL DEFAULT 'full';
 
 -- Cut-off for AUTOMATIC description writes (2026-10-30). New users get
@@ -182,10 +182,17 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'users_description_mode_check'
   ) THEN
     ALTER TABLE users ADD CONSTRAINT users_description_mode_check
-      CHECK (description_mode IN ('full', 'new_only', 'new_with_totals'));
+      CHECK (description_mode IN ('full', 'new_only'));
   END IF;
 END
 $$;
+
+-- 'new_with_totals' merged into 'new_only' (2026-12-15), once both wrote
+-- the same line format. Move anyone still on it, then narrow the check.
+UPDATE users SET description_mode = 'new_only' WHERE description_mode = 'new_with_totals';
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_description_mode_check;
+ALTER TABLE users ADD CONSTRAINT users_description_mode_check
+  CHECK (description_mode IN ('full', 'new_only'));
 ALTER TABLE activities ADD COLUMN IF NOT EXISTS strava_description_updated BOOLEAN NOT NULL DEFAULT FALSE;
 -- Bounded-retry counter for writeTrailDescription failures — e.g. Strava
 -- persistently returning 500 on GET for a specific old/malformed activity
