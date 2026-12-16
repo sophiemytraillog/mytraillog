@@ -48,6 +48,16 @@ export default async function Dashboard({
 
   if (!athleteCookie) redirect("/");
 
+  // "Last active" on the admin page. Fire-and-forget so it never slows the
+  // render; a failed stamp only loses one visit's timestamp.
+  if (userId) {
+    waitUntil(
+      query("UPDATE users SET last_dashboard_visit = NOW() WHERE id = $1", [userId]).catch((err) =>
+        console.error("[dashboard] Failed to record visit:", err)
+      )
+    );
+  }
+
   const athlete: Athlete = JSON.parse(athleteCookie.value);
   const requestedAutoSync = searchParams?.autoSync === "true";
   // Stripe Checkout's success_url (see /api/checkout) — shows the welcome

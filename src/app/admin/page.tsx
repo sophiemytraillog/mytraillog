@@ -64,6 +64,7 @@ interface UserRow {
   first_name: string | null;
   last_name: string | null;
   created_at: string;
+  last_dashboard_visit: string | null;
   activity_count: string;
   trail_match_count: string;
   trails_checked: string;
@@ -173,7 +174,7 @@ async function loadAdminData() {
   // the user_id index answers after the first row. The plain per-user count
   // is an index-only scan on idx_activities_user_id (~1s under load).
   const usersResult = await query<UserRow>(
-    `SELECT u.id, u.first_name, u.last_name, u.created_at, u.sync_status,
+    `SELECT u.id, u.first_name, u.last_name, u.created_at, u.last_dashboard_visit, u.sync_status,
             (u.sync_status = 'syncing' AND u.sync_progress_at < NOW() - INTERVAL '3 minutes') AS stale_sync,
             COALESCE(ac.activity_count, 0)::text AS activity_count,
             EXISTS (SELECT 1 FROM activities a WHERE a.user_id = u.id AND a.geometry IS NOT NULL) AS has_geometry,
@@ -201,7 +202,9 @@ async function loadAdminData() {
        JOIN trails t ON t.id = c.trail_id
        GROUP BY c.user_id
      ) mc ON mc.user_id = u.id
-     ORDER BY u.created_at DESC`
+     -- Least recently active first, so lapsed users sit at the top. NULL
+     -- (no visit since tracking began) counts as least active of all.
+     ORDER BY u.last_dashboard_visit ASC NULLS FIRST, u.created_at DESC`
   );
 
   const totals = totalsResult.rows[0];
@@ -363,6 +366,7 @@ export default async function AdminPage() {
                 <tr className="text-left text-[#8A7F72] text-xs border-b border-[#E5DED4]">
                   <th className="px-4 py-2 font-medium">Name</th>
                   <th className="px-4 py-2 font-medium">Joined</th>
+                  <th className="px-4 py-2 font-medium">Last active</th>
                   <th className="px-4 py-2 font-medium">Sync status</th>
                   <th className="px-4 py-2 font-medium text-right">Activities</th>
                   <th className="px-4 py-2 font-medium text-right">Trails matched</th>
@@ -381,6 +385,9 @@ export default async function AdminPage() {
                         {u.first_name} {u.last_name}
                       </td>
                       <td className="px-4 py-2.5 text-[#8A7F72]">{formatDate(u.created_at)}</td>
+                      <td className="px-4 py-2.5 text-[#8A7F72] whitespace-nowrap">
+                        {u.last_dashboard_visit ? formatDate(u.last_dashboard_visit) : "Not recorded"}
+                      </td>
                       <td className="px-4 py-2.5">
                         {u.stale_sync ? (
                           <span className="text-[#C4652A] font-medium">stuck syncing</span>

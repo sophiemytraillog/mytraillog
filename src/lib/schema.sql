@@ -643,3 +643,9 @@ CREATE INDEX IF NOT EXISTS idx_users_stripe_customer_id
   ON users (stripe_customer_id) WHERE stripe_customer_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_users_stripe_subscription_id
   ON users (stripe_subscription_id) WHERE stripe_subscription_id IS NOT NULL;
+
+-- ── Last dashboard visit (2026-12-16) ────────────────────────
+-- Stamped by /dashboard on every page load. Shown as "Last active" on the
+-- admin page, which sorts least recently active first. NULL = hasn't opened
+-- the dashboard since tracking began (no earlier visits were recorded).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_dashboard_visit TIMESTAMPTZ;
