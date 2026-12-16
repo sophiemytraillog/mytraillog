@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import "leaflet/dist/leaflet.css";
+import { Analytics } from "@vercel/analytics/next";
 import { DistanceUnitProvider } from "./DistanceUnitProvider";
 
 const geistSans = localFont({
@@ -47,6 +48,7 @@ export default function RootLayout({
             designed by kjpargeter / Freepik
           </a>
         </footer>
+        <Analytics />
       </body>
     </html>
   );
