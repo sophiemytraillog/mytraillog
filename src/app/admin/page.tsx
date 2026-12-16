@@ -202,9 +202,7 @@ async function loadAdminData() {
        JOIN trails t ON t.id = c.trail_id
        GROUP BY c.user_id
      ) mc ON mc.user_id = u.id
-     -- Least recently active first, so lapsed users sit at the top. NULL
-     -- (no visit since tracking began) counts as least active of all.
-     ORDER BY u.last_dashboard_visit ASC NULLS FIRST, u.created_at DESC`
+     ORDER BY u.created_at DESC`
   );
 
   const totals = totalsResult.rows[0];
