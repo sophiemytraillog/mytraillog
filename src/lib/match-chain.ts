@@ -231,8 +231,19 @@ const CANDIDATE_QUERY_TIMEOUT_MS = 10_000;
 // drain matched nobody for ~40 minutes (2026-10-30). It now only runs when
 // no user has unchecked trails (the cheap first query), and gets more time.
 const STALE_CANDIDATE_QUERY_TIMEOUT_MS = 60_000;
-// See step 2 in pickNextMatchDrainCandidate.
-const STALE_SCAN_MIN_INTERVAL_MINUTES = 60;
+// See step 2 in pickNextMatchDrainCandidate. Raised 60 -> 360 (2026-12-24):
+// even at once an hour this scan was the biggest source of disk reads on
+// Supabase (~400MB per run), and stale re-checks are never urgent. Each
+// scan now saves every stale user it finds, so one scan serves the drain
+// until the next.
+const STALE_SCAN_MIN_INTERVAL_MINUTES = 360;
+// Only activities inserted in this window are considered (2026-12-24).
+// Staleness always starts with a new activity landing near an
+// already-checked trail (webhook / incremental sync), so there's no need to
+// re-read every user's whole history — that full read is what made the scan
+// so heavy on disk IO. Uses idx_activities_created_at. Kept well above the
+// scan interval so a missed or failed scan loses nothing.
+const STALE_SCAN_ACTIVITY_WINDOW_DAYS = 7;
 
 // Users with trails never checked at all — a cheap count comparison, and
 // the users who matter most (still short of 1,181/1,181).
@@ -288,14 +299,47 @@ async function pickNextMatchDrainCandidate(): Promise<{ id: string; first_name: 
     await client.query("COMMIT");
     if (incomplete[0]) return incomplete[0];
 
-    // Step 2: nobody incomplete — fall back to the expensive stale scan, but
-    // at most once per STALE_SCAN_MIN_INTERVAL_MINUTES across all callers
-    // (2026-10-31). Once everyone reached 1,181/1,181, the drain's matching
-    // loop ran this ~23s+ scan after every batch, continuously, pushing
-    // Supabase to 91% CPU. Stale checks only mean a recent activity may need
-    // re-checking against a trail — never urgent. The slot is claimed with a
-    // single atomic insert into sync_log, so overlapping callers can't both
-    // run it.
+    // Step 2: nobody incomplete — work through the users the latest stale
+    // scan found (2026-12-24). The scan now runs only every
+    // STALE_SCAN_MIN_INTERVAL_MINUTES and saves ALL stale users in its
+    // sync_log row; previously it returned one user per (hourly) scan, which
+    // couldn't keep up with ~7 newly stale users a day once the interval
+    // went up. A user counts as served once they have a sweep logged after
+    // that scan. Anything a sweep doesn't finish is caught by the next scan.
+    const { rows: queued } = await client.query<{ id: string; first_name: string | null }>(
+      `WITH last_scan AS (
+         SELECT created_at, detail FROM sync_log
+         WHERE user_id = $1 AND event = 'match_stale_scan'
+         ORDER BY created_at DESC
+         LIMIT 1
+       )
+       SELECT u.id, u.first_name
+       FROM last_scan ls
+       CROSS JOIN LATERAL jsonb_array_elements_text(
+         CASE WHEN jsonb_typeof(ls.detail->'userIds') = 'array' THEN ls.detail->'userIds' ELSE '[]'::jsonb END
+       ) WITH ORDINALITY AS q(user_id, ord)
+       JOIN users u ON u.id::text = q.user_id
+       WHERE u.subscription_status IN ('trial', 'active')
+         AND u.sync_status = 'complete'
+         AND NOT EXISTS (
+           SELECT 1 FROM sync_log s
+           WHERE s.user_id = u.id
+             AND s.event IN ('cron_match_sweep', 'client_match_batch')
+             AND s.created_at > ls.created_at
+         )
+       ORDER BY q.ord
+       LIMIT 1`,
+      [ADMIN_USER_ID]
+    );
+    if (queued[0]) return queued[0];
+
+    // Step 3: nothing queued — run the stale scan, but at most once per
+    // STALE_SCAN_MIN_INTERVAL_MINUTES across all callers (2026-10-31). Once
+    // everyone reached 1,181/1,181, the drain's matching loop ran this ~23s+
+    // scan after every batch, continuously, pushing Supabase to 91% CPU.
+    // Stale checks only mean a recent activity may need re-checking against
+    // a trail — never urgent. The slot is claimed with a single atomic
+    // insert into sync_log, so overlapping callers can't both run it.
     const { rows: claimed } = await client.query<{ id: string }>(
       `INSERT INTO sync_log (user_id, event, detail)
        SELECT $1, 'match_stale_scan', NULL
@@ -309,45 +353,47 @@ async function pickNextMatchDrainCandidate(): Promise<{ id: string; first_name: 
     );
     if (claimed.length === 0) return null;
 
+    // Driven from recently inserted activities only (2026-12-24) — see
+    // STALE_SCAN_ACTIVITY_WINDOW_DAYS. The old version also re-checked for
+    // never-checked trails here; step 1 already covers that, so it's gone.
+    const scanStartedAt = Date.now();
     await client.query("BEGIN");
     await client.query(`SET LOCAL statement_timeout = '${STALE_CANDIDATE_QUERY_TIMEOUT_MS}'`);
     const { rows } = await client.query<{ id: string; first_name: string | null }>(
-      `SELECT u.id, u.first_name
-       FROM users u
-       WHERE (
-         EXISTS (
-           SELECT 1 FROM trails t
-           WHERE NOT EXISTS (
-             SELECT 1 FROM trail_match_checks c WHERE c.user_id = u.id AND c.trail_id = t.id
-           )
-         )
-         OR EXISTS (
-           SELECT 1
-           FROM activities a
-           JOIN trails t ON t.simplified_geometry && ST_Expand(a.geometry, ${STALE_CHECK_BBOX_DEGREES})
-           JOIN trail_match_checks c ON c.user_id = a.user_id AND c.trail_id = t.id
-           WHERE a.user_id = u.id
-             AND a.geometry IS NOT NULL
-             AND a.created_at > c.checked_at
-         )
+      `WITH stale_users AS (
+         SELECT DISTINCT a.user_id
+         FROM activities a
+         JOIN trails t ON t.simplified_geometry && ST_Expand(a.geometry, ${STALE_CHECK_BBOX_DEGREES})
+         JOIN trail_match_checks c ON c.user_id = a.user_id AND c.trail_id = t.id
+         WHERE a.created_at > NOW() - INTERVAL '${STALE_SCAN_ACTIVITY_WINDOW_DAYS} days'
+           AND a.geometry IS NOT NULL
+           AND a.created_at > c.checked_at
        )
+       SELECT u.id, u.first_name
+       FROM users u
+       JOIN stale_users su ON su.user_id = u.id
        -- Basic-feature gate (2026-09-30): matching stops for grace_period/
        -- expired accounts, same as sync — see subscription.ts's
        -- hasBasicAccess (kept in sync manually, since this runs as raw SQL
        -- rather than importing the JS helper).
-       AND u.subscription_status IN ('trial', 'active')
+       WHERE u.subscription_status IN ('trial', 'active')
        -- Only users whose sync has finished (2026-10-30) — see
        -- matchNextBatch's sync_status guard. Without this the drain would
        -- keep picking a mid-sync user and get an empty, skipped batch.
-       AND u.sync_status = 'complete'
+         AND u.sync_status = 'complete'
        ORDER BY COALESCE(
          (SELECT MAX(s.created_at) FROM sync_log s
           WHERE s.user_id = u.id AND s.event IN ('cron_match_sweep', 'client_match_batch')),
          '-infinity'
-       ) ASC
-       LIMIT 1`
+       ) ASC`
     );
     await client.query("COMMIT");
+    // Save the whole list on the claim row so step 2 can serve it until the
+    // next scan.
+    await client.query(
+      `UPDATE sync_log SET detail = jsonb_build_object('userIds', $2::jsonb, 'ms', $3::int) WHERE id = $1`,
+      [claimed[0].id, JSON.stringify(rows.map((r) => r.id)), Date.now() - scanStartedAt]
+    );
     return rows[0] ?? null;
   } catch (err) {
     // client may be undefined if matchBatchPool.connect() itself is what failed

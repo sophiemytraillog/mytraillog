@@ -107,7 +107,7 @@ export async function GET(request: NextRequest) {
   }
 
   // One run at a time (2026-10-30). Vercel Cron now calls this every
-  // minute (GitHub Actions stays as a backup), but a run can take ~250s, so
+  // 5 minutes (GitHub Actions stays as a backup), but a run can take ~250s, so
   // without this several runs would overlap and race on the same users —
   // e.g. two description drains writing the same activities. Lease is a
   // single atomic insert into sync_log: it succeeds only if no other run has

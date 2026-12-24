@@ -100,6 +100,12 @@ CREATE INDEX IF NOT EXISTS idx_activities_strava_id
 CREATE INDEX IF NOT EXISTS idx_activities_user_date
   ON activities (user_id, start_date DESC);
 
+-- For the match drain's stale scan (match-chain.ts), which only looks at
+-- recently inserted activities (2026-12-24). Created in production with
+-- CREATE INDEX CONCURRENTLY.
+CREATE INDEX IF NOT EXISTS idx_activities_created_at
+  ON activities (created_at);
+
 CREATE INDEX IF NOT EXISTS idx_progress_user_id
   ON user_trail_progress (user_id);
 
